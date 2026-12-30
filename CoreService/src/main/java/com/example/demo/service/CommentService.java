@@ -14,6 +14,7 @@ import com.example.demo.model.board.Post;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -35,6 +36,9 @@ public class CommentService {
      */
     @Transactional
     public CommentResponse createComment(String email, CommentCreateRequest request) {
+        // 잠금 전에 조회하면 REPEATABLE READ 집계가 대기 중 커밋된 댓글을 놓친다.
+        postMapper.lockPost(request.getPostId());
+
         // 게시글 존재 여부 확인
         Post post = postMapper.getPostById(request.getPostId());
         if (post == null) {
@@ -137,14 +141,17 @@ public class CommentService {
     /**
      * 댓글 삭제
      */
-    @Transactional
+    // 댓글을 먼저 읽어 글 번호를 찾으므로, 잠금 뒤 집계에는 새 스냅샷이 필요하다.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteComment(String email, Long commentId) {
         // 댓글 존재 여부 확인
         Comment comment = commentMapper.getCommentById(commentId);
         if (comment == null) {
             throw new IllegalArgumentException("댓글을 찾을 수 없습니다.");
         }
-        
+
+        postMapper.lockPost(comment.getPostId());
+
         // 게시글 정보 조회
         Post post = postMapper.getPostById(comment.getPostId());
         if (post == null) {
@@ -176,7 +183,9 @@ public class CommentService {
         }
         
         // 댓글 삭제
-        commentMapper.deleteComment(commentId, email);
+        if (commentMapper.deleteComment(commentId, email) == 0) {
+            return;
+        }
         
         // 부모 댓글이 있는 경우 대댓글 수 업데이트
         if (comment.getParentId() != null) {

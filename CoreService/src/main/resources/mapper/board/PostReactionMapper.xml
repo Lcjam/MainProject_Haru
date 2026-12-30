@@ -111,15 +111,6 @@
             post_id = #{postId}
     </select>
     
-    <!-- 사용자가 게시글에 이미 반응했는지 확인 -->
-    <select id="hasUserReacted" resultType="boolean">
-        SELECT EXISTS (
-            SELECT 1 
-            FROM board_post_reactions 
-            WHERE post_id = #{postId} AND user_email = #{userEmail}
-        )
-    </select>
-    
     <!-- 새로운 반응 추가 -->
     <insert id="insertReaction">
         INSERT INTO board_post_reactions (

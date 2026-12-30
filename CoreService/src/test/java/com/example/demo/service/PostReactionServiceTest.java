@@ -8,6 +8,7 @@ import com.example.demo.model.board.Post;
 import com.example.demo.model.board.PostReaction;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 import java.util.Map;
 
@@ -15,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -55,8 +57,11 @@ class PostReactionServiceTest {
 
         Map<String, Integer> statistics = postReactionService.applyReaction(1L, "user@haru.com", "LIKE");
 
-        verify(postReactionMapper).insertReaction(1L, "user@haru.com", "LIKE");
-        verify(postMapper).incrementLikeCount(1L);
+        InOrder order = inOrder(postMapper, postReactionMapper);
+        order.verify(postMapper).lockPost(1L);
+        order.verify(postReactionMapper).getUserReaction(1L, "user@haru.com");
+        order.verify(postReactionMapper).insertReaction(1L, "user@haru.com", "LIKE");
+        order.verify(postMapper).incrementLikeCount(1L);
         assertEquals(Map.of("LIKE", 1), statistics);
     }
 
@@ -76,6 +81,28 @@ class PostReactionServiceTest {
     }
 
     @Test
+    void applyReaction_newLove_insertsWithoutChangingLikeCount() {
+        postReactionService.applyReaction(1L, "user@haru.com", "LOVE");
+
+        verify(postReactionMapper).insertReaction(1L, "user@haru.com", "LOVE");
+        verify(postMapper, never()).incrementLikeCount(1L);
+        verify(postMapper, never()).decrementLikeCount(1L);
+    }
+
+    @Test
+    void applyReaction_switchesFromLoveToLikeAndIncrements() {
+        given(postReactionMapper.getUserReaction(1L, "user@haru.com"))
+                .willReturn(PostReaction.builder().reactionType("LOVE").build());
+
+        postReactionService.applyReaction(1L, "user@haru.com", "LIKE");
+
+        InOrder order = inOrder(postMapper, postReactionMapper);
+        order.verify(postReactionMapper).updateReactionType(1L, "user@haru.com", "LIKE");
+        order.verify(postMapper).incrementLikeCount(1L);
+        verify(postMapper, never()).decrementLikeCount(1L);
+    }
+
+    @Test
     @DisplayName("applyReaction: 같은 타입이면 like_count 를 건드리지 않는다")
     void applyReaction_sameType_noCountChange() {
         PostReaction existing = PostReaction.builder().postId(1L).userEmail("user@haru.com")
@@ -91,47 +118,93 @@ class PostReactionServiceTest {
     }
 
     @Test
-    @DisplayName("deleteReactionAndSync: 삭제 대상이 LIKE 였으면 like_count 감소 후 삭제")
-    void deleteReactionAndSync_likeReaction_decrementsThenDeletes() {
+    @DisplayName("deleteReactionAndSync: LIKE 행이 실제 삭제된 뒤 like_count 감소")
+    void deleteReactionAndSync_likeReaction_deletesThenDecrements() {
+        given(postReactionMapper.getUserReaction(1L, "user@haru.com"))
+                .willReturn(PostReaction.builder().reactionType("LIKE").build());
+        given(postReactionMapper.deleteReaction(1L, "user@haru.com")).willReturn(1);
         given(postReactionMapper.getReactionStatistics(1L)).willReturn(Map.of());
 
-        Map<String, Integer> statistics = postReactionService.deleteReactionAndSync(1L, "user@haru.com", "LIKE");
+        Map<String, Integer> statistics = postReactionService.deleteReactionAndSync(1L, "user@haru.com");
 
-        verify(postMapper).decrementLikeCount(1L);
-        verify(postReactionMapper).deleteReaction(1L, "user@haru.com");
+        InOrder order = inOrder(postMapper, postReactionMapper);
+        order.verify(postMapper).lockPost(1L);
+        order.verify(postReactionMapper).getUserReaction(1L, "user@haru.com");
+        order.verify(postReactionMapper).deleteReaction(1L, "user@haru.com");
+        order.verify(postMapper).decrementLikeCount(1L);
         assertEquals(Map.of(), statistics);
     }
 
     @Test
     @DisplayName("deleteReactionAndSync: 삭제 대상이 LIKE 가 아니면 like_count 를 건드리지 않는다")
     void deleteReactionAndSync_nonLikeReaction_doesNotTouchCount() {
-        given(postReactionMapper.getReactionStatistics(1L)).willReturn(Map.of());
+        given(postReactionMapper.getUserReaction(1L, "user@haru.com"))
+                .willReturn(PostReaction.builder().reactionType("HAHA").build());
+        given(postReactionMapper.deleteReaction(1L, "user@haru.com")).willReturn(1);
 
-        postReactionService.deleteReactionAndSync(1L, "user@haru.com", "HAHA");
+        postReactionService.deleteReactionAndSync(1L, "user@haru.com");
 
         verify(postMapper, never()).decrementLikeCount(1L);
         verify(postReactionMapper).deleteReaction(1L, "user@haru.com");
     }
 
     @Test
+    void deleteReactionAndSync_noRowDeleted_doesNotTouchCount() {
+        given(postReactionMapper.getUserReaction(1L, "user@haru.com"))
+                .willReturn(PostReaction.builder().reactionType("LIKE").build());
+
+        postReactionService.deleteReactionAndSync(1L, "user@haru.com");
+
+        verify(postReactionMapper).deleteReaction(1L, "user@haru.com");
+        verify(postMapper, never()).decrementLikeCount(1L);
+    }
+
+    @Test
+    void deleteReactionAndSync_alreadyDeleted_skipsDeleteAndCount() {
+        postReactionService.deleteReactionAndSync(1L, "user@haru.com");
+
+        verify(postReactionMapper, never()).deleteReaction(1L, "user@haru.com");
+        verify(postMapper, never()).decrementLikeCount(1L);
+    }
+
+    @Test
     @DisplayName("togglePostLike: 미반응 상태면 좋아요 추가 + 카운트 증가")
     void togglePostLike_addsLike() {
-        given(postReactionMapper.hasUserReacted(1L, "user@haru.com")).willReturn(false);
         Post post = Post.builder().likeCount(5).build();
         given(postMapper.getPostById(1L)).willReturn(post);
 
         Map<String, Object> result = postReactionService.togglePostLike(1L, "user@haru.com");
 
-        verify(postReactionMapper).insertReaction(1L, "user@haru.com", "LIKE");
-        verify(postMapper).incrementLikeCount(1L);
+        InOrder order = inOrder(postMapper, postReactionMapper);
+        order.verify(postMapper).lockPost(1L);
+        order.verify(postReactionMapper).getUserReaction(1L, "user@haru.com");
+        order.verify(postReactionMapper).insertReaction(1L, "user@haru.com", "LIKE");
+        order.verify(postMapper).incrementLikeCount(1L);
         assertEquals(true, result.get("liked"));
         assertEquals(5, result.get("likeCount"));
     }
 
     @Test
-    @DisplayName("togglePostLike: 이미 반응한 상태면 좋아요 취소 + 카운트 감소")
+    void togglePostLike_removesLoveWithoutDecrementing() {
+        given(postReactionMapper.getUserReaction(1L, "user@haru.com"))
+                .willReturn(PostReaction.builder().reactionType("LOVE").build());
+        given(postReactionMapper.deleteReaction(1L, "user@haru.com")).willReturn(1);
+        given(postMapper.getPostById(1L)).willReturn(Post.builder().likeCount(4).build());
+
+        Map<String, Object> result = postReactionService.togglePostLike(1L, "user@haru.com");
+
+        verify(postReactionMapper).deleteReaction(1L, "user@haru.com");
+        verify(postMapper, never()).decrementLikeCount(1L);
+        assertEquals(false, result.get("liked"));
+        assertEquals(4, result.get("likeCount"));
+    }
+
+    @Test
+    @DisplayName("togglePostLike: LIKE 반응 취소 시 카운트 감소")
     void togglePostLike_removesLike() {
-        given(postReactionMapper.hasUserReacted(1L, "user@haru.com")).willReturn(true);
+        given(postReactionMapper.getUserReaction(1L, "user@haru.com"))
+                .willReturn(PostReaction.builder().reactionType("LIKE").build());
+        given(postReactionMapper.deleteReaction(1L, "user@haru.com")).willReturn(1);
         Post post = Post.builder().likeCount(4).build();
         given(postMapper.getPostById(1L)).willReturn(post);
 

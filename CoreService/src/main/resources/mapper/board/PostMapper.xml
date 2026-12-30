@@ -61,6 +61,10 @@
             AND p.is_deleted = false
     </select>
     
+    <select id="lockPost" resultType="long">
+        SELECT id FROM board_posts WHERE id = #{id} FOR UPDATE
+    </select>
+
     <!-- 게시글 조회수 증가 -->
     <update id="increaseViewCount">
         UPDATE board_posts

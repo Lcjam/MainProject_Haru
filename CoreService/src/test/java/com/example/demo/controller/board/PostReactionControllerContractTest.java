@@ -144,7 +144,7 @@ class PostReactionControllerContractTest {
         PostReaction reaction = PostReaction.builder().postId(1L).userEmail("user@haru.com")
                 .reactionType("LIKE").build();
         given(postReactionService.getUserReaction(1L, "user@haru.com")).willReturn(reaction);
-        given(postReactionService.deleteReactionAndSync(1L, "user@haru.com", "LIKE")).willReturn(Map.of());
+        given(postReactionService.deleteReactionAndSync(1L, "user@haru.com")).willReturn(Map.of());
 
         mockMvc.perform(delete("/api/core/boards/posts/{postId}/reactions", 1)
                         .header("Authorization", "Bearer ok"))

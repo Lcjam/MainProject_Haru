@@ -65,13 +65,33 @@
             AND bm.board_id = #{boardId}
     </select>
     
-    <!-- 멤버 역할 업데이트 -->
+    <select id="lockActiveHostCandidate" resultType="long">
+        SELECT bm.id
+        FROM board_members bm
+        JOIN Users u ON u.email = bm.user_email
+        WHERE bm.id = #{id} AND bm.status = 'ACTIVE' AND u.account_status = 'Active'
+        FOR UPDATE OF bm FOR SHARE OF u
+    </select>
+
+    <select id="findHostRoleChanges" resultMap="boardMemberResultMap">
+        SELECT id, new_role AS role
+        FROM (
+            SELECT id, role, CASE
+                WHEN id = #{newHostId} THEN 'HOST'
+                WHEN user_email = #{currentHostEmail} THEN 'ADMIN'
+                WHEN role = 'HOST' THEN 'MEMBER'
+                ELSE role
+            END AS new_role
+            FROM board_members
+            WHERE board_id = #{boardId}
+        ) AS members
+        WHERE role != new_role
+        ORDER BY id
+    </select>
+
     <update id="updateMemberRole">
-        UPDATE board_members
-        SET 
-            role = #{role}
-        WHERE 
-            id = #{id}
+        UPDATE board_members SET role = #{role}
+        WHERE id = #{id}
     </update>
     
     <!-- 멤버 상태 업데이트 -->

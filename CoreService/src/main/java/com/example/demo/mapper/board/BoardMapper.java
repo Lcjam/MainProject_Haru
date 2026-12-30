@@ -27,6 +27,9 @@ public interface BoardMapper {
     
     // 게시판 정보 업데이트
     void updateBoard(Board board);
+
+    int changeHost(@Param("id") Long id, @Param("currentHostEmail") String currentHostEmail,
+                   @Param("newHostEmail") String newHostEmail);
     
     // 게시판 상태 변경
     void updateBoardStatus(@Param("id") Long id, @Param("status") String status);

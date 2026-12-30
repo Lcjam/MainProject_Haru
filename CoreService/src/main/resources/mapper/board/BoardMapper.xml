@@ -81,6 +81,12 @@
             id = #{id}
     </update>
     
+    <update id="changeHost">
+        UPDATE boards
+        SET host_email = #{newHostEmail}, updated_at = NOW()
+        WHERE id = #{id} AND host_email = #{currentHostEmail} AND status != 'DELETED'
+    </update>
+
     <!-- 게시판 상태 변경 -->
     <update id="updateBoardStatus">
         UPDATE boards

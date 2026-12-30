@@ -20,7 +20,7 @@ public interface PostMapper {
     void updatePost(Post post);
     
     // 게시글 삭제 (소프트 삭제)
-    void deletePost(@Param("id") Long id, @Param("email") String email);
+    int deletePost(@Param("id") Long id);
     
     // 게시글 조회 (ID로)
     Post getPostById(@Param("id") Long id);

@@ -35,7 +35,6 @@
             deleted_at = NOW()
         WHERE 
             id = #{id}
-            AND author_email = #{email}
             AND is_deleted = false
     </update>
     

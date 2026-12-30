@@ -164,29 +164,18 @@ public class CommentService {
             throw new IllegalArgumentException("게시판을 찾을 수 없습니다.");
         }
         
-        // 권한 확인 (작성자, 게시판 호스트, 게시글 작성자)
-        boolean isCommentAuthor = comment.getAuthorEmail().equals(email);
-        boolean isBoardHost = board.getHostEmail().equals(email);
-        boolean isPostAuthor = post.getAuthorEmail().equals(email);
-        boolean hasBoardAdminRole = false;
-        
-        // 게시판 관리자 권한 확인
-        if (!isCommentAuthor && !isBoardHost && !isPostAuthor) {
+        if (!comment.getAuthorEmail().equals(email) && !board.getHostEmail().equals(email)) {
             BoardMember member = boardMemberMapper.findBoardMemberByEmailAndBoardId(email, board.getId());
-            if (member != null && "ADMIN".equals(member.getRole())) {
-                hasBoardAdminRole = true;
+            boolean isActivePostAuthor = post.getAuthorEmail().equals(email) && PostService.isActiveMember(member);
+            if (!isActivePostAuthor && !PostService.isActiveAdmin(member)) {
+                throw new IllegalArgumentException("댓글 작성자, 게시판 관리자, 게시글 작성자만 삭제할 수 있습니다.");
             }
         }
-        
-        if (!isCommentAuthor && !isBoardHost && !isPostAuthor && !hasBoardAdminRole) {
-            throw new IllegalArgumentException("댓글 작성자, 게시판 관리자, 게시글 작성자만 삭제할 수 있습니다.");
+
+        if (commentMapper.deleteComment(commentId) == 0) {
+            throw new IllegalArgumentException("댓글을 찾을 수 없습니다.");
         }
-        
-        // 댓글 삭제
-        if (commentMapper.deleteComment(commentId, email) == 0) {
-            return;
-        }
-        
+
         // 부모 댓글이 있는 경우 대댓글 수 업데이트
         if (comment.getParentId() != null) {
             int replyCount = commentMapper.countRepliesByParentId(comment.getParentId());

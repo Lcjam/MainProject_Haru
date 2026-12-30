@@ -1,5 +1,6 @@
 package com.example.demo.integration;
 
+import com.example.demo.controller.board.CommentController;
 import com.example.demo.controller.board.PostReactionController;
 import com.example.demo.dto.board.CommentCreateRequest;
 import com.example.demo.integration.support.MySqlTestDatabase;
@@ -24,7 +25,9 @@ import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -57,6 +60,7 @@ class BoardCounterIntegrationTest {
     private PostReactionMapper realReactions;
     private PostReactionMapper reactions;
     private CommentService commentService;
+    private CommentController commentController;
     private PostReactionController reactionController;
     private ExecutorService executor;
 
@@ -82,6 +86,7 @@ class BoardCounterIntegrationTest {
 
         TokenUtils tokens = mock(TokenUtils.class);
         when(tokens.getEmailFromAuthHeader(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        commentController = new CommentController(commentService, tokens);
         reactionController = new PostReactionController(
                 transactional(new PostReactionService(reactions, posts, boards, members)), tokens);
         executor = Executors.newFixedThreadPool(2);
@@ -119,8 +124,8 @@ class BoardCounterIntegrationTest {
         assertPostLockedBeforeReading();
         doAnswer(invocation -> {
             assertPostLocked();
-            return realComments.deleteComment(parent, HOST);
-        }).when(comments).deleteComment(parent, HOST);
+            return realComments.deleteComment(parent);
+        }).when(comments).deleteComment(parent);
 
         commentService.deleteComment(HOST, parent);
 
@@ -166,9 +171,11 @@ class BoardCounterIntegrationTest {
             return result;
         }).when(comments).getCommentById(reply);
 
-        together(() -> commentService.deleteComment(MEMBER, reply),
-                () -> commentService.deleteComment(MEMBER, reply));
+        var statuses = new ConcurrentLinkedQueue<Integer>();
+        Runnable delete = () -> statuses.add(commentController.deleteComment(MEMBER, POST, reply).getStatusCode().value());
+        together(delete, delete);
 
+        assertEquals(List.of(200, 400), statuses.stream().sorted().toList());
         assertCommentCounts(1, parent, 0);
         assertEquals(1, scalar("SELECT COUNT(*) FROM board_comments WHERE id = ? AND is_deleted", reply));
         verify(comments).updateReplyCount(parent, 0);
@@ -182,8 +189,12 @@ class BoardCounterIntegrationTest {
         database.jdbc().update("UPDATE board_posts SET comment_count = 7 WHERE id = ?", POST);
         database.jdbc().update("UPDATE board_comments SET reply_count = 6 WHERE id = ?", parent);
 
-        commentService.deleteComment(HOST, reply);
+        doAnswer(invocation -> 0).when(comments).deleteComment(reply);
 
+        var response = commentController.deleteComment(HOST, POST, reply);
+
+        assertEquals(400, response.getStatusCode().value());
+        assertEquals("댓글을 찾을 수 없습니다.", response.getBody().getData());
         assertEquals(7, scalar("SELECT comment_count FROM board_posts WHERE id = ?", POST));
         assertEquals(6, scalar("SELECT reply_count FROM board_comments WHERE id = ?", parent));
         assertEquals(1, scalar("SELECT COUNT(*) FROM board_comments WHERE id = ? AND NOT is_deleted", reply));

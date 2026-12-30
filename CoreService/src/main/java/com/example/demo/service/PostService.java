@@ -139,34 +139,30 @@ public class PostService {
             throw new IllegalArgumentException("게시글을 찾을 수 없습니다.");
         }
         
-        // 작성자 또는 게시판 관리자/호스트 여부 확인
-        boolean isAuthor = post.getAuthorEmail().equals(email);
-        boolean isHostOrAdmin = false;
-        
-        // 게시판 정보 조회
-        Board board = boardMapper.findBoardById(post.getBoardId());
-        if (board != null) {
-            isHostOrAdmin = board.getHostEmail().equals(email);
-            
-            if (!isHostOrAdmin) {
-                // 관리자 권한 확인
-                BoardMember member = boardMemberMapper.findBoardMemberByEmailAndBoardId(email, post.getBoardId());
-                if (member != null && "ADMIN".equals(member.getRole())) {
-                    isHostOrAdmin = true;
-                }
-            }
-        }
-        
-        if (!isAuthor && !isHostOrAdmin) {
+        if (!post.getAuthorEmail().equals(email) && !canModeratePost(email, post.getBoardId())) {
             throw new IllegalArgumentException("게시글 작성자 또는 게시판 관리자만 삭제할 수 있습니다.");
         }
-        
-        // 게시글 삭제 (소프트 삭제)
-        postMapper.deletePost(postId, email);
-        
-        // 연결된 이미지 파일 처리
+
+        if (postMapper.deletePost(postId) == 0) {
+            throw new IllegalArgumentException("게시글을 찾을 수 없습니다.");
+        }
+
         // 실제 파일 삭제는 하지 않고 DB 레코드만 삭제
         postMapper.deletePostImages(postId);
+    }
+
+    private boolean canModeratePost(String email, Long boardId) {
+        Board board = boardMapper.findBoardById(boardId);
+        return board != null && (board.getHostEmail().equals(email)
+                || isActiveAdmin(boardMemberMapper.findBoardMemberByEmailAndBoardId(email, boardId)));
+    }
+
+    static boolean isActiveAdmin(BoardMember member) {
+        return isActiveMember(member) && "ADMIN".equals(member.getRole());
+    }
+
+    static boolean isActiveMember(BoardMember member) {
+        return member != null && "ACTIVE".equals(member.getStatus());
     }
 
     /**

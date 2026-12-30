@@ -50,6 +50,9 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
         if (user == null) {
             // 신규 사용자일 경우 회원가입 처리
             user = registerNewUser(oAuth2UserRequest, oAuth2UserInfo);
+        } else if (!"Active".equals(user.getAccountStatus())) {
+            // 탈퇴·비활성·휴면 계정은 거부한다. 비밀번호 실패 잠금은 비밀번호 추측을 막는 장치라 여기서는 보지 않는다.
+            throw new IllegalStateException("활성 상태가 아닌 계정입니다.");
         } else {
             // 기존 사용자는 소셜 정보 업데이트
             user = updateExistingUser(user, oAuth2UserInfo);

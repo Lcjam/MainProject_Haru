@@ -1,7 +1,10 @@
 package com.example.demo.controller;
 
+import com.example.demo.mapper.UserMapper;
+import com.example.demo.model.User;
 import com.example.demo.security.JwtTokenProvider;
 import com.example.demo.security.oauth2.CustomOAuth2User;
+import com.example.demo.security.oauth2.InMemoryLoginCodeRedis;
 import com.example.demo.security.oauth2.OAuth2LoginCodeService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,7 +33,10 @@ class OAuth2ControllerTest {
     void setUp() {
         JwtTokenProvider tokenProvider = mock(JwtTokenProvider.class);
         when(tokenProvider.createToken(any(), any(), any())).thenReturn("jwt-value");
-        codeService = new OAuth2LoginCodeService(tokenProvider);
+        UserMapper userMapper = mock(UserMapper.class);
+        when(userMapper.findByEmail("user@example.com")).thenReturn(User.builder().id(7L).email("user@example.com")
+                .nickname("Haru").authority("USER").accountStatus("Active").build());
+        codeService = new OAuth2LoginCodeService(tokenProvider, new InMemoryLoginCodeRedis().template, userMapper);
         mockMvc = MockMvcBuilders.standaloneSetup(new OAuth2Controller(codeService)).build();
     }
 

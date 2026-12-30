@@ -7,6 +7,7 @@ import org.springframework.security.oauth2.client.web.AuthorizationRequestReposi
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.util.StringUtils;
 
+import java.io.Serializable;
 import java.time.Duration;
 import java.time.Instant;
 
@@ -109,7 +110,8 @@ public class HttpCookieOAuth2AuthorizationRequestRepository implements Authoriza
         session.removeAttribute(REDIRECT_URI_ATTRIBUTE);
     }
 
-    private record StoredAuthorizationRequest(OAuth2AuthorizationRequest request, Instant createdAt) { }
+    // 세션은 Spring Session이 Redis에 자바 직렬화로 저장한다. Serializable이 아니면 로그인 시작이 500으로 끝난다.
+    private record StoredAuthorizationRequest(OAuth2AuthorizationRequest request, Instant createdAt) implements Serializable { }
 
-    private record StoredRedirectUri(String uri, Instant createdAt) { }
+    private record StoredRedirectUri(String uri, Instant createdAt) implements Serializable { }
 }

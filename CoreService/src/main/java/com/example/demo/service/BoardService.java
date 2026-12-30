@@ -11,6 +11,7 @@ import com.example.demo.util.TokenUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -373,45 +374,49 @@ public class BoardService {
     /**
      * 게시판 호스트 변경
      */
-    @Transactional
+    // 게시판 잠금을 얻기 전에 커밋된 초대도 역할 변경에 반영한다.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public BoardResponse changeHost(String currentHostEmail, Long boardId, String newHostEmail) {
-        // 게시판 정보 조회
         Board board = boardMapper.findBoardById(boardId);
         if (board == null) {
             throw new IllegalArgumentException("존재하지 않는 게시판입니다.");
         }
 
-        // 현재 호스트 확인
         if (!board.getHostEmail().equals(currentHostEmail)) {
             throw new IllegalArgumentException("호스트 변경 권한이 없습니다.");
         }
 
-        // 새 호스트 사용자 확인
         User newHost = userMapper.findByEmail(newHostEmail);
         if (newHost == null) {
             throw new IllegalArgumentException("새 호스트 사용자를 찾을 수 없습니다.");
         }
+        String storedEmail = newHost.getEmail();
+        if (currentHostEmail.equalsIgnoreCase(storedEmail)) {
+            throw new IllegalArgumentException("이미 게시판 호스트입니다.");
+        }
 
-        // 새 호스트가 현재 멤버인지 확인
-        BoardMember newHostMember = boardMemberMapper.findMemberByBoardIdAndUserEmail(boardId, newHostEmail);
-        if (newHostMember == null || !newHostMember.getStatus().equals("ACTIVE")) {
+        if (!"Active".equals(newHost.getAccountStatus())) {
             throw new IllegalArgumentException("새 호스트는 현재 활성 멤버여야 합니다.");
         }
 
-        // 새 호스트의 역할을 HOST로 변경
-        boardMemberMapper.updateMemberRole(newHostMember.getId(), "HOST");
+        BoardMember newHostMember = boardMemberMapper.findMemberByBoardIdAndUserEmail(boardId, storedEmail);
+        if (newHostMember == null || !"ACTIVE".equals(newHostMember.getStatus())) {
+            throw new IllegalArgumentException("새 호스트는 현재 활성 멤버여야 합니다.");
+        }
 
-        // 현재 호스트의 역할을 ADMIN으로 변경
-        BoardMember currentHostMember = boardMemberMapper.findMemberByBoardIdAndUserEmail(boardId, currentHostEmail);
-        boardMemberMapper.updateMemberRole(currentHostMember.getId(), "ADMIN");
+        // 멤버 행을 잠그기 전에 게시판 행에서 동시 이전 요청을 가른다.
+        if (boardMapper.changeHost(boardId, currentHostEmail, storedEmail) != 1) {
+            throw new IllegalArgumentException("호스트 변경 권한이 없습니다.");
+        }
+        Long newHostId = boardMemberMapper.lockActiveHostCandidate(newHostMember.getId());
+        if (newHostId == null) {
+            throw new IllegalArgumentException("새 호스트는 현재 활성 멤버여야 합니다.");
+        }
 
-        // 게시판의 호스트 이메일 업데이트
-        board.setHostEmail(newHostEmail);
-        boardMapper.updateBoard(board);
-
-        // 업데이트된 정보 조회
-        Board updatedBoard = boardMapper.findBoardById(boardId);
-        return convertToResponse(updatedBoard);
+        for (BoardMember roleChange : boardMemberMapper.findHostRoleChanges(boardId, currentHostEmail, newHostId)) {
+            boardMemberMapper.updateMemberRole(roleChange.getId(), roleChange.getRole());
+        }
+        return convertToResponse(boardMapper.findBoardById(boardId));
     }
 
     /**

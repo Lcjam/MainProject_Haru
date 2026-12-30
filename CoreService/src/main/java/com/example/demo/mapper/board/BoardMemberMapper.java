@@ -25,10 +25,13 @@ public interface BoardMemberMapper {
             @Param("boardId") Long boardId, 
             @Param("userEmail") String userEmail);
     
-    // 멤버 역할 업데이트
-    void updateMemberRole(
-            @Param("id") Long id, 
-            @Param("role") String role);
+    Long lockActiveHostCandidate(@Param("id") Long id);
+
+    List<BoardMember> findHostRoleChanges(@Param("boardId") Long boardId,
+                                         @Param("currentHostEmail") String currentHostEmail,
+                                         @Param("newHostId") Long newHostId);
+
+    void updateMemberRole(@Param("id") Long id, @Param("role") String role);
     
     // 멤버 상태 업데이트
     void updateMemberStatus(

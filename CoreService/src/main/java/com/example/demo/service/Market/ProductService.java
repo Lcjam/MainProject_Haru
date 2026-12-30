@@ -150,81 +150,57 @@ public class ProductService {
         }
     }
 
-  /**  상품 요청, 채팅방 생성, 알림 전송을 통합 처리하는 메소드 세 가지 작업을 하나의 트랜잭션으로 일관성 있게 처리 **/
-  @Transactional
-  public ResponseEntity<BaseResponse<Map<String, Object>>> createProductRequestWithChatAndNotification(
-          String requesterEmail, Long productId) {
-      try {
-          // 1. 상품 정보 및 등록자 확인
-          String productOwnerEmail = productMapper.findEmailByProductId(productId);
-          if (productOwnerEmail == null) {
-              return ResponseEntity.badRequest()
-                      .body(new BaseResponse<>(null, "해당 상품을 찾을 수 없습니다."));
-          }
+    /**
+     * 상품 신청과 채팅방 생성을 하나의 트랜잭션으로 처리하고, 커밋된 뒤 등록자에게 알린다.
+     * 상품 행을 첫 SQL로 잠근다. INSERT가 먼저면 외래 키 확인으로 공유 잠금을 나눠 쥔 뒤 서로 배타 잠금을 기다려 교착이 되고,
+     * 일반 조회가 먼저면 기다린 뒤에도 앞선 신청·승인이 보이지 않는다.
+     */
+    @Transactional
+    public ResponseEntity<BaseResponse<Map<String, Object>>> createProductRequestWithChatAndNotification(
+            String requesterEmail, Long productId) {
+        Product locked = productMapper.findByIdForUpdate(productId);
+        if (locked == null) {
+            return ResponseEntity.badRequest()
+                    .body(new BaseResponse<>(null, "해당 상품을 찾을 수 없습니다."));
+        }
+        if (locked.getEmail().equals(requesterEmail)) {
+            throw new ForbiddenException("본인 상품에는 신청할 수 없습니다.");
+        }
+        if (productRequestMapper.findRequestId(productId, requesterEmail) != null) {
+            return ResponseEntity.status(409)
+                    .body(BaseResponse.error("이미 신청한 상품입니다."));
+        }
+        if (!locked.isVisible() || productMapper.getCurrentParticipants(productId) >= locked.getMaxParticipants()) {
+            throw new IllegalArgumentException("모집이 끝난 상품입니다.");
+        }
 
-          // shortcut: 동시 중복 신청은 막지 못하며, D06/D01에서 DB UNIQUE 제약으로 보완한다.
-          if (productRequestMapper.findRequestId(productId, requesterEmail) != null) {
-              return ResponseEntity.status(409)
-                      .body(BaseResponse.error("이미 신청한 상품입니다."));
-          }
+        productMapper.insertProductRequest(productId, requesterEmail);
 
-          // 2. 상품 요청 등록 (구매 요청/판매 요청) & 모집 인원 증가
-          productMapper.insertProductRequest(productId, requesterEmail);
-          productMapper.increaseCurrentParticipants(productId);
-          productMapper.updateProductVisibility(productId); // 모집 마감 여부 확인
+        ChatRoomRequest chatRoomRequest = new ChatRoomRequest();
+        chatRoomRequest.setProductId(productId);
+        ChatRoomResponse chatResponse = chatService.createOrGetChatRoom(requesterEmail, chatRoomRequest);
+        if (!chatResponse.isSuccess()) {
+            throw new IllegalStateException("채팅방 생성 실패: " + chatResponse.getMessage());
+        }
 
-          // 3. 상품 정보 가져오기 (기존 코드 유지)
-          Product product = productMapper.findById(productId, requesterEmail);
-          if (product == null) {
-              return ResponseEntity.internalServerError()
-                      .body(new BaseResponse<>(null, "상품 요청은 저장되었지만, 상품 정보를 가져오는 데 실패했습니다."));
-          }
+        Product product = productMapper.findById(productId, requesterEmail);
+        notifyAfterCommit(productId, locked.getEmail(),
+                String.format("\"%s\" 상품에 대한 새로운 신청이 도착했습니다!", locked.getTitle()));
 
-          // 4. 상품명 포함 알림 추가 (병합 전 코드 유지)
-          String productName = product.getTitle();
-          String message = String.format("\"%s\" 상품에 대한 새로운 신청이 도착했습니다!", productName);
-          notificationService.sendNotification(
-            productOwnerEmail, message, "PRODUCT_REQUEST", 0, productId);
+        Map<String, Object> requestInfo = new HashMap<>();
+        requestInfo.put("productId", productId);
+        requestInfo.put("requesterEmail", requesterEmail);
+        requestInfo.put("status", "대기");
+        requestInfo.put("approvalStatus", "미승인");
+        requestInfo.put("requestType", "판매".equals(locked.getRegistrationType()) ? "구매 요청" : "판매 요청");
 
-          // 5. 채팅방 생성 (기존과 동일)
-          ChatRoomRequest chatRoomRequest = new ChatRoomRequest();
-          chatRoomRequest.setProductId(productId);
+        Map<String, Object> responseData = new HashMap<>();
+        responseData.put("requestInfo", requestInfo);
+        responseData.put("chatInfo", chatResponse);
+        responseData.put("productInfo", convertToProductResponse(product));
 
-          ChatRoomResponse chatResponse = chatService.createOrGetChatRoom(requesterEmail, chatRoomRequest);
-
-          if (!chatResponse.isSuccess()) {
-              throw new RuntimeException("채팅방 생성 실패: " + chatResponse.getMessage());
-          }
-
-          // 6. 모집 인원 충족 시 상태 업데이트
-          if (product.getCurrentParticipants() >= product.getMaxParticipants()) {
-              productMapper.updateRequestStatusToComplete(productId);
-          }
-
-          // 7. 응답 데이터 구성
-          Map<String, Object> responseData = new HashMap<>();
-
-          // 요청 정보
-          Map<String, Object> requestInfo = new HashMap<>();
-          requestInfo.put("productId", product.getId());
-          requestInfo.put("requesterEmail", requesterEmail);
-          requestInfo.put("status", "대기");
-          requestInfo.put("approvalStatus", "미승인");
-          requestInfo.put("requestType", product.getRegistrationType().equals("판매") ? "구매 요청" : "판매 요청");
-
-          // 채팅방 정보 추가
-          responseData.put("requestInfo", requestInfo);
-          responseData.put("chatInfo", chatResponse);
-          responseData.put("productInfo", convertToProductResponse(product));
-
-          return ResponseEntity.ok(new BaseResponse<>(responseData, "상품 요청 및 채팅방 생성이 완료되었습니다."));
-
-      } catch (Exception ex) {
-          log.error("통합 처리 중 오류 발생: {}", ex.getMessage());
-          return ResponseEntity.internalServerError()
-                  .body(new BaseResponse<>(null, "처리 중 오류 발생: " + ex.getMessage()));
-      }
-  }
+        return ResponseEntity.ok(new BaseResponse<>(responseData, "상품 요청 및 채팅방 생성이 완료되었습니다."));
+    }
 
     /** 승인된 요청 목록 조회 **/
     public ResponseEntity<BaseResponse<Map<String, Object>>> getApprovedRequests(Long productId) {
@@ -344,7 +320,8 @@ public class ProductService {
                 .description("상품 요청 승인으로 생성된 거래")
                 .build());
 
-        notifyApprovalAfterCommit(product, requesterEmail);
+        notifyAfterCommit(product.getId(), requesterEmail,
+                String.format("\"%s\" 요청이 승인되었습니다!", product.getTitle()));
         return approvalSuccess("상품 요청이 승인되어 거래가 생성되었습니다.");
     }
 
@@ -356,22 +333,19 @@ public class ProductService {
                 "code", "200"));
     }
 
-    private void notifyApprovalAfterCommit(Product product, String requesterEmail) {
+    private void notifyAfterCommit(Long productId, String receiverEmail, String message) {
         if (!TransactionSynchronizationManager.isSynchronizationActive() ||
                 !TransactionSynchronizationManager.isActualTransactionActive()) {
-            log.warn("트랜잭션 동기화가 없어 승인 알림을 건너뜁니다: productId={}", product.getId());
+            log.warn("트랜잭션 동기화가 없어 알림을 건너뜁니다: productId={}", productId);
             return;
         }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 try {
-                    notificationService.sendNotification(
-                            requesterEmail,
-                            String.format("\"%s\" 요청이 승인되었습니다!", product.getTitle()),
-                            "PRODUCT_REQUEST", 0, product.getId());
+                    notificationService.sendNotification(receiverEmail, message, "PRODUCT_REQUEST", 0, productId);
                 } catch (RuntimeException ex) {
-                    log.error("승인 커밋 후 알림 전송 실패: productId={}", product.getId(), ex);
+                    log.error("커밋 후 알림 전송 실패: productId={}", productId, ex);
                 }
             }
         });

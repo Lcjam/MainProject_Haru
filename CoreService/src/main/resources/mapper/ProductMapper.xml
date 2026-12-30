@@ -69,19 +69,6 @@
     </update>
 
 
-    <!-- 상품 요청 상태를 '완료'로 변경 (승인된 요청만) -->
-    <update id="updateRequestStatusToComplete">
-        UPDATE productrequests
-        SET status = '완료', updated_at = NOW()
-        WHERE product_id = #{productId}
-          AND approval_status = '승인';
-    </update>
-
-    <!-- 상품 ID를 이용해 등록한 사용자의 이메일 찾기 (알림 전송 시 사용) -->
-    <select id="findEmailByProductId" parameterType="long" resultType="string">
-        SELECT email FROM Products WHERE id = #{productId}
-    </select>
-
     <!-- 승인된 요청만 가져오기 (productId만으로 조회) -->
     <select id="findApprovedRequests" parameterType="long" resultType="map">
         SELECT

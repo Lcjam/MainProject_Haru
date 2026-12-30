@@ -24,6 +24,8 @@ public interface PostMapper {
     
     // 게시글 조회 (ID로)
     Post getPostById(@Param("id") Long id);
+
+    Long lockPost(@Param("id") Long id);
     
     // 게시글 조회수 증가
     void increaseViewCount(@Param("id") Long id);

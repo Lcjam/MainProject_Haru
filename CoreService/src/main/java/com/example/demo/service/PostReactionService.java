@@ -194,8 +194,7 @@ public class PostReactionService {
     }
 
     /**
-     * 게시글의 특정 사용자 반응 조회 (PostReactionController.deleteReaction 의 404 판단용 — 판단은 컨트롤러에 남긴다)
-     * PostReactionController.addReaction / deleteReaction 이 직접 쓰던 PostReactionMapper.getUserReaction 을 그대로 옮긴 통과 메서드다.
+     * 컨트롤러에서 삭제할 반응이 없을 때 404를 반환하기 위한 조회.
      */
     public PostReaction getUserReaction(Long postId, String userEmail) {
         return postReactionMapper.getUserReaction(postId, userEmail);
@@ -209,6 +208,8 @@ public class PostReactionService {
      */
     @Transactional
     public Map<String, Integer> applyReaction(Long postId, String userEmail, String reactionType) {
+        postMapper.lockPost(postId);
+
         // 현재 사용자의 반응 확인
         PostReaction existingReaction = postReactionMapper.getUserReaction(postId, userEmail);
 
@@ -246,21 +247,15 @@ public class PostReactionService {
 
     /**
      * PostReactionController.deleteReaction(DELETE /posts/{postId}/reactions) 의 반응 삭제 + like_count 동기화.
-     * 삭제할 반응이 있는지(404 판단)는 컨트롤러가 getUserReaction 으로 먼저 확인하고, 그 결과의 reactionType 을
-     * 여기로 전달한다. removeReaction(:108) 은 호출부 0의 죽은 코드라 재사용하지 않고 컨트롤러의 현행 로직을
-     * 그대로 옮겼다.
      */
     @Transactional
-    public Map<String, Integer> deleteReactionAndSync(Long postId, String userEmail, String currentReactionType) {
-        // 'LIKE' 반응이면 like_count 감소
-        if ("LIKE".equals(currentReactionType)) {
-            postMapper.decrementLikeCount(postId);
+    public Map<String, Integer> deleteReactionAndSync(Long postId, String userEmail) {
+        postMapper.lockPost(postId);
+
+        PostReaction currentReaction = postReactionMapper.getUserReaction(postId, userEmail);
+        if (currentReaction != null) {
+            deleteReactionAndAdjustLikeCount(postId, userEmail, currentReaction);
         }
-
-        // 반응 삭제
-        postReactionMapper.deleteReaction(postId, userEmail);
-
-        // 게시글의 현재 반응 통계 조회
         return postReactionMapper.getReactionStatistics(postId);
     }
 
@@ -270,14 +265,13 @@ public class PostReactionService {
      */
     @Transactional
     public Map<String, Object> togglePostLike(Long postId, String userEmail) {
-        // 이미 좋아요를 눌렀는지 확인
-        boolean alreadyLiked = postReactionMapper.hasUserReacted(postId, userEmail);
+        postMapper.lockPost(postId);
+
+        PostReaction currentReaction = postReactionMapper.getUserReaction(postId, userEmail);
         Map<String, Object> response = new HashMap<>();
 
-        if (alreadyLiked) {
-            // 좋아요 취소: 반응 삭제 및 카운트 감소
-            postReactionMapper.deleteReaction(postId, userEmail);
-            postMapper.decrementLikeCount(postId);
+        if (currentReaction != null) {
+            deleteReactionAndAdjustLikeCount(postId, userEmail, currentReaction);
 
             response.put("liked", false);
             response.put("message", "좋아요가 취소되었습니다.");
@@ -295,6 +289,12 @@ public class PostReactionService {
         response.put("likeCount", likeCount);
 
         return response;
+    }
+
+    private void deleteReactionAndAdjustLikeCount(Long postId, String userEmail, PostReaction reaction) {
+        if (postReactionMapper.deleteReaction(postId, userEmail) > 0 && "LIKE".equals(reaction.getReactionType())) {
+            postMapper.decrementLikeCount(postId);
+        }
     }
 
     /**

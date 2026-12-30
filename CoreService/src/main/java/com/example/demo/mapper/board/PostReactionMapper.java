@@ -16,7 +16,7 @@ public interface PostReactionMapper {
     void updateReaction(PostReaction reaction);
     
     // 게시글 반응 삭제
-    void deleteReaction(@Param("postId") Long postId, @Param("userEmail") String userEmail);
+    int deleteReaction(@Param("postId") Long postId, @Param("userEmail") String userEmail);
     
     // 게시글의 특정 사용자 반응 조회
     PostReaction getUserReaction(@Param("postId") Long postId, @Param("userEmail") String userEmail);
@@ -35,11 +35,6 @@ public interface PostReactionMapper {
     
     // 특정 게시글의 전체 반응 개수 조회
     int countAllReactions(@Param("postId") Long postId);
-    
-    /**
-     * 사용자가 게시글에 이미 반응했는지 확인
-     */
-    boolean hasUserReacted(@Param("postId") Long postId, @Param("userEmail") String userEmail);
     
     /**
      * 새로운 반응 추가

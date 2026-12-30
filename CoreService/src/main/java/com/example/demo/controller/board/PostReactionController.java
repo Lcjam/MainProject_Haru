@@ -81,8 +81,7 @@ public class PostReactionController {
             }
 
             // 반응 삭제 + like_count 동기화
-            Map<String, Integer> statistics = postReactionService.deleteReactionAndSync(
-                    postId, email, existingReaction.getReactionType());
+            Map<String, Integer> statistics = postReactionService.deleteReactionAndSync(postId, email);
 
             Map<String, Object> response = new HashMap<>();
             response.put("message", "반응이 삭제되었습니다.");

@@ -15,7 +15,7 @@ public interface CommentMapper {
     void updateComment(Comment comment);
     
     // 댓글 삭제 (소프트 삭제)
-    void deleteComment(@Param("id") Long id, @Param("email") String email);
+    int deleteComment(@Param("id") Long id, @Param("email") String email);
     
     // 댓글 ID로 조회
     Comment getCommentById(Long id);

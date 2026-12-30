@@ -66,9 +66,6 @@ public class ChatMessageService {
                 .isRead(false)
                 .build();
         
-        // 메시지 저장
-        chatMessageMapper.saveChatMessage(message);
-        
         // 채팅방 정보 업데이트 (마지막 메시지, 시간)
         String lastMessage = "";
         
@@ -90,13 +87,17 @@ public class ChatMessageService {
                 lastMessage = request.getContent();
         }
         
-        // updateChatRoom 대신 updateChatRoomLastMessage 사용
+        // 방 행을 먼저 갱신해 배타 잠금을 잡는다. INSERT가 먼저면 외래 키 확인의 공유 잠금을
+        // 두 전송이 함께 쥔 채 서로의 UPDATE를 기다려 교착이 되고 한 건이 사라진다.
         chatRoomMapper.updateChatRoomLastMessage(
                 request.getChatroomId(),
                 lastMessage,
                 message.getSentAt()
         );
         
+        // 메시지 저장
+        chatMessageMapper.saveChatMessage(message);
+
         // 발신자 정보 추가 (for 실시간 메시지)
         User sender = userMapper.findByEmail(senderEmail);
         if (sender != null) {

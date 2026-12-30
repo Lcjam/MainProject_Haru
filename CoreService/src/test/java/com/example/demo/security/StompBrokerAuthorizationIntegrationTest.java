@@ -28,8 +28,11 @@ import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.messaging.simp.user.SimpUser;
 import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.stereotype.Controller;
+import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketHttpHeaders;
+import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
+import org.springframework.web.socket.handler.TextWebSocketHandler;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 import org.springframework.messaging.converter.MappingJackson2MessageConverter;
 import org.springframework.messaging.simp.stomp.StompFrameHandler;
@@ -38,6 +41,7 @@ import org.springframework.messaging.simp.stomp.StompSession;
 import org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter;
 
 import java.lang.reflect.Type;
+import java.net.URI;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -163,6 +167,31 @@ class StompBrokerAuthorizationIntegrationTest {
                 User.builder().email(EMAIL).accountStatus("Active").build());
         given(chatRoomMapper.findChatRoomById(7, EMAIL)).willReturn(null);
         assertOutboundBlocked(received, "removed-member");
+    }
+
+    @Test
+    @DisplayName("접속 인증을 하지 않은 연결의 MESSAGE 프레임은 구독자와 handler에 닿지 않는다")
+    void forgedMessageFrame_neverReachesSubscriberOrHandler() throws Exception {
+        BlockingQueue<String> received = new LinkedBlockingQueue<>();
+        session.subscribe("/topic/room.7", frameHandler(received));
+        assertTrue(waitUntil(() -> hasSubscription("/topic/room.7"), 10_000));
+
+        WebSocketHttpHeaders headers = new WebSocketHttpHeaders();
+        headers.setOrigin("http://localhost:3000");
+        try (WebSocketSession anonymous = new StandardWebSocketClient().execute(
+                new TextWebSocketHandler(), headers, URI.create("ws://localhost:" + port + "/ws"))
+                .get(10, TimeUnit.SECONDS)) {
+            anonymous.sendMessage(new TextMessage(
+                    "MESSAGE\ndestination:/topic/room.7\ncontent-type:application/json\n\n\"forged\"\0"));
+            anonymous.sendMessage(new TextMessage(
+                    "MESSAGE\ndestination:/app/chat/send\ncontent-type:application/json\n\n{\"chatroomId\":7}\0"));
+
+            assertNull(received.poll(1, TimeUnit.SECONDS));
+            assertNull(probeController.receivedChatroomIds.poll(500, TimeUnit.MILLISECONDS));
+        }
+
+        messagingTemplate.convertAndSend("/topic/room.7", "allowed");
+        assertEquals("allowed", received.poll(10, TimeUnit.SECONDS));
     }
 
     @Test

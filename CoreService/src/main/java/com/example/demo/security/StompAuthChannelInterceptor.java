@@ -23,7 +23,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
-/** STOMP CONNECT 인증과 SUBSCRIBE/SEND 목적지 권한을 검사한다. */
+/** STOMP 접속 인증과 SUBSCRIBE/SEND 목적지 권한을 검사하고, 그 밖의 명령은 허용한 것만 통과시킨다. */
 @Component
 public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
@@ -49,12 +49,16 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
         StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
-        if (accessor == null || accessor.getCommand() == null) {
+        if (accessor == null) {
             return message;
+        }
+        if (accessor.getCommand() == null) {
+            return accessor.isHeartbeat() ? message : reject(accessor);
         }
 
         try {
-            if (StompCommand.CONNECT.equals(accessor.getCommand())) {
+            if (StompCommand.CONNECT.equals(accessor.getCommand())
+                    || StompCommand.STOMP.equals(accessor.getCommand())) {
                 return authenticateConnect(accessor) ? message : reject(accessor);
             }
             if (StompCommand.DISCONNECT.equals(accessor.getCommand())) {
@@ -63,9 +67,13 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
                 }
                 return message;
             }
+            if (StompCommand.UNSUBSCRIBE.equals(accessor.getCommand())) {
+                return message;
+            }
+            // 클라이언트가 보낸 MESSAGE도 Spring은 SEND처럼 broker와 handler로 넘기므로 나머지는 모두 거부한다.
             if (!StompCommand.SUBSCRIBE.equals(accessor.getCommand())
                     && !StompCommand.SEND.equals(accessor.getCommand())) {
-                return message;
+                return reject(accessor);
             }
 
             String email = authenticateSession(accessor);

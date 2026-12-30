@@ -8,8 +8,12 @@ import com.example.demo.util.TokenUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.MessageBuilder;
@@ -205,6 +209,61 @@ class StompAuthChannelInterceptorTest {
                 frame(StompCommand.SEND, "/app/chat/send", "not-json", session), channel));
     }
 
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = StompCommand.class, names = {
+            "MESSAGE", "CONNECTED", "RECEIPT", "ERROR", "ACK", "NACK", "BEGIN", "COMMIT", "ABORT"})
+    @DisplayName("허용하지 않은 명령은 로그인 여부와 관계없이 거부한다")
+    void commandOutsideAllowList_rejected(StompCommand command) {
+        given(chatRoomMapper.findChatRoomById(7, EMAIL)).willReturn(new ChatRoom());
+
+        assertNull(interceptor.preSend(
+                frame(command, "/topic/room.7", "{\"chatroomId\":7}", "never-connected"), channel));
+        assertNull(interceptor.preSend(
+                frame(command, "/app/chat/send", "{\"chatroomId\":7}", connectedSession()), channel));
+    }
+
+    @Test
+    @DisplayName("STOMP 명령도 CONNECT와 같은 인증을 거친다")
+    void stompCommand_authenticatedLikeConnect() {
+        assertNull(interceptor.preSend(connect(StompCommand.STOMP, null, "stomp-anonymous"), channel));
+
+        Message<?> accepted = interceptor.preSend(
+                connect(StompCommand.STOMP, "Bearer valid-token", "stomp-member"), channel);
+        assertNotNull(accepted);
+        assertEquals(EMAIL, MessageHeaderAccessor.getAccessor(accepted, StompHeaderAccessor.class).getUser().getName());
+        assertNotNull(interceptor.preSend(
+                frame(StompCommand.SUBSCRIBE, "/topic/user/" + EMAIL, "", "stomp-member"), channel));
+    }
+
+    @Test
+    @DisplayName("구독 취소·연결 종료·하트비트는 통과한다")
+    void housekeepingFrames_pass() {
+        String session = connectedSession();
+        StompHeaderAccessor heartbeat = StompHeaderAccessor.createForHeartbeat();
+        heartbeat.setSessionId(session);
+        heartbeat.setLeaveMutable(true);
+
+        assertNotNull(interceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], heartbeat.getMessageHeaders()), channel));
+        assertNotNull(interceptor.preSend(frame(StompCommand.UNSUBSCRIBE, null, "", session), channel));
+        assertNotNull(interceptor.preSend(frame(StompCommand.DISCONNECT, null, "", session), channel));
+    }
+
+    @Test
+    @DisplayName("하트비트가 아닌데 명령이 없는 메시지는 거부한다")
+    void messageWithoutCommand_isRejected() {
+        SimpMessageHeaderAccessor simp = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        simp.setSessionId(connectedSession());
+        simp.setDestination("/topic/chat.7");
+        StompHeaderAccessor withoutCommand = StompHeaderAccessor.wrap(
+                MessageBuilder.createMessage(new byte[0], simp.getMessageHeaders()));
+        withoutCommand.setLeaveMutable(true);
+        assertNull(withoutCommand.getCommand());
+
+        assertNull(interceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], withoutCommand.getMessageHeaders()), channel));
+    }
+
     private String connectedSession() {
         String session = "session-" + ++sessionSequence;
         assertNotNull(interceptor.preSend(connect("Bearer valid-token", session), channel));
@@ -212,7 +271,11 @@ class StompAuthChannelInterceptorTest {
     }
 
     private Message<byte[]> connect(String authorizationHeader, String session) {
-        StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        return connect(StompCommand.CONNECT, authorizationHeader, session);
+    }
+
+    private Message<byte[]> connect(StompCommand command, String authorizationHeader, String session) {
+        StompHeaderAccessor accessor = StompHeaderAccessor.create(command);
         accessor.setSessionId(session);
         if (authorizationHeader != null) {
             accessor.setNativeHeader("Authorization", authorizationHeader);
